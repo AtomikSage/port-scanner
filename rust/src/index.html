@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><title>Port Scanner</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; font-family:'Segoe UI',system-ui,sans-serif; }
+  body { min-height:100vh; background: radial-gradient(1200px 600px at 20% 10%, #1b2a4a 0%, #0d1117 55%); color:#e6edf3; padding:24px; display:flex; justify-content:center; }
+  .wrap { width:100%; max-width:760px; }
+  .card { background:rgba(22,27,34,.92); border:1px solid #30363d; border-radius:16px; padding:28px; box-shadow:0 20px 60px rgba(0,0,0,.5); backdrop-filter:blur(8px); margin-bottom:16px; }
+  h1 { font-size:22px; color:#79c0ff; margin-bottom:4px; }
+  .sub { color:#8b949e; font-size:13px; margin-bottom:20px; }
+  .row { margin-bottom:14px; }
+  label { font-size:12px; color:#8b949e; text-transform:uppercase; letter-spacing:.5px; display:block; margin-bottom:6px; }
+  input[type=text] { width:100%; padding:10px 12px; background:#0d1117; border:1px solid #30363d; border-radius:8px; color:#e6edf3; font-size:14px; font-family:Consolas,monospace; }
+  input[type=text]:focus { outline:none; border-color:#388bfd; }
+  .ports-row { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; }
+  .preset { padding:6px 12px; background:#21262d; border:1px solid #30363d; border-radius:999px; font-size:13px; color:#c9d1d9; cursor:pointer; }
+  .preset:hover { border-color:#388bfd; }
+  .preset.active { background:rgba(31,111,235,.2); border-color:#388bfd; color:#79c0ff; }
+  .actions { display:flex; gap:10px; }
+  button { flex:1; padding:12px; border:none; border-radius:10px; font-size:15px; font-weight:600; cursor:pointer; transition:.15s; color:#fff; }
+  .btn-go { background:linear-gradient(135deg,#1f6feb,#388bfd); }
+  .btn-go:hover { background:linear-gradient(135deg,#388bfd,#58a6ff); }
+  .btn-go:disabled { opacity:.5; cursor:not-allowed; }
+  .btn-csv { background:#21262d; border:1px solid #30363d; color:#c9d1d9; }
+  .btn-csv:hover { background:#30363d; }
+  .bar { height:6px; background:#21262d; border-radius:3px; overflow:hidden; margin:14px 0; display:none; }
+  .bar > div { height:100%; background:linear-gradient(90deg,#1f6feb,#58a6ff); width:0%; transition:width .2s; }
+  .log { background:#010409; border:1px solid #30363d; border-radius:8px; padding:12px; font-family:Consolas,monospace; font-size:12px; color:#7ee787; max-height:140px; overflow:auto; white-space:pre-wrap; }
+  .host { border:1px solid #30363d; border-radius:10px; padding:12px 14px; margin-bottom:10px; }
+  .host h3 { font-size:15px; color:#e6edf3; font-family:Consolas,monospace; }
+  .host .name { color:#8b949e; font-size:13px; margin-left:8px; }
+  .pill { display:inline-block; padding:3px 10px; margin:6px 6px 0 0; border-radius:999px; font-size:12.5px; background:rgba(46,160,67,.15); color:#3fb950; border:1px solid rgba(46,160,67,.35); font-family:Consolas,monospace; }
+  .err { color:#f85149; font-size:14px; margin-top:10px; }
+  .empty { color:#8b949e; font-size:14px; text-align:center; padding:20px; }
+</style></head><body>
+<div class="wrap">
+<div class="card">
+  <h1>Port Scanner</h1>
+  <div class="sub">Сканирование портов хоста или подсети · всё локально (127.0.0.1)</div>
+  <div class="row">
+    <label>Цель: IP, имя хоста или подсеть CIDR</label>
+    <input type="text" id="target" placeholder="192.168.1.1 или 192.168.1.0/24" value="127.0.0.1">
+  </div>
+  <div class="row">
+    <label>Порты (через запятую, диапазоны 1-1024)</label>
+    <input type="text" id="ports" value="21,22,23,25,53,80,110,135,139,143,443,445,3389,8080">
+  </div>
+  <div class="ports-row">
+    <span class="preset" onclick="setPreset('top25')">Top-25</span>
+    <span class="preset" onclick="setPreset('web')">Веб</span>
+    <span class="preset" onclick="setPreset('windows')">Windows</span>
+    <span class="preset" onclick="setPreset('1-1024')">1–1024</span>
+  </div>
+  <div class="actions">
+    <button class="btn-go" id="go" onclick="start()">Сканировать</button>
+    <button class="btn-csv" onclick="csv()">Экспорт CSV</button>
+  </div>
+  <div class="err" id="err"></div>
+</div>
+<div class="card">
+  <div class="bar" id="bar"><div id="barfill"></div></div>
+  <div class="log" id="log">Готов к работе.&#10;</div>
+</div>
+<div class="card" id="results"><div class="empty">Результаты появятся здесь</div></div>
+</div>
+<script>
+const PRESETS = {"top25":[21,22,23,25,53,80,110,135,139,143,443,445,465,587,993,995,1433,3306,3389,5432,5900,6379,8080,8443,27017],"web":[80,443,8080,8443,8000,8888,3000,5000],"windows":[135,139,445,3389,5985,5986]};
+function setPreset(name){
+  const el = document.getElementById('ports');
+  if(name === '1-1024'){ el.value = '1-1024'; }
+  else { el.value = PRESETS[name].join(','); }
+  document.querySelectorAll('.preset').forEach(p => p.classList.remove('active'));
+  event.target.classList.add('active');
+}
+let timer = null;
+async function start(){
+  const target = document.getElementById('target').value.trim();
+  const ports = document.getElementById('ports').value.trim();
+  document.getElementById('err').textContent = '';
+  const r = await fetch('/api/scan', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({target, ports})});
+  const j = await r.json();
+  if(j.error){ document.getElementById('err').textContent = j.error; return; }
+  document.getElementById('go').disabled = true;
+  document.getElementById('bar').style.display = 'block';
+  timer = setInterval(poll, 500);
+}
+async function poll(){
+  const r = await (await fetch('/api/status')).json();
+  document.getElementById('barfill').style.width = r.progress + '%';
+  document.getElementById('log').textContent = r.log.join('\n');
+  document.getElementById('log').scrollTop = 1e9;
+  if(r.error){ document.getElementById('err').textContent = r.error; }
+  if(!r.running){
+    clearInterval(timer);
+    document.getElementById('go').disabled = false;
+    render(r.results);
+  }
+}
+function render(results){
+  const box = document.getElementById('results');
+  if(!results.length){ box.innerHTML = '<div class="empty">Открытых портов не найдено</div>'; return; }
+  box.innerHTML = results.map(h =>
+    `<div class="host"><h3>${h.ip}<span class="name">${h.host||''}</span></h3>` +
+    h.ports.map(p => `<span class="pill">${p.port}${p.service ? ' · '+p.service : ''}</span>`).join('') +
+    `</div>`).join('');
+}
+function csv(){ window.location = '/api/csv'; }
+setInterval(()=>fetch('/api/heartbeat'), 3000);
+</script></body></html>
